@@ -3,9 +3,9 @@ package settings;
 import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.project.ProjectManager;
+import implementation.fileStatus.ToggleScopeFileColorsAction;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.Nullable;
-import service.ViewService;
 
 import javax.swing.*;
 
@@ -65,14 +65,7 @@ public class GitScopeSettingsConfigurable implements Configurable {
         settings.setNavigationSkipsHiddenFiles(settingsComponent.isNavigationSkipsHiddenFiles());
 
         if (tabColorsChanged) {
-            for (var project : ProjectManager.getInstance().getOpenProjects()) {
-                if (!project.isDisposed()) {
-                    ViewService viewService = project.getService(ViewService.class);
-                    if (viewService != null && !viewService.isDisposed()) {
-                        viewService.refreshFileColors();
-                    }
-                }
-            }
+            ToggleScopeFileColorsAction.refreshOpenProjects();
         }
 
         if (gutterChanged) {
