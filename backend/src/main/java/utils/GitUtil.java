@@ -104,6 +104,27 @@ public class GitUtil {
         return null;
     }
 
+    /**
+     * Returns the branch the "origin" remote points its HEAD to, such as {@code origin/main}.
+     *
+     * @return the remote default branch, or null when the repository has no origin/HEAD
+     */
+    @Nullable
+    public static String resolveRemoteDefaultBranch(@NotNull GitRepository repository) {
+        GitLineHandler handler = new GitLineHandler(repository.getProject(), repository.getRoot(), GitCommand.REV_PARSE);
+        handler.setSilent(true);
+        handler.addParameters("--abbrev-ref", "origin/HEAD");
+        try {
+            String branch = Git.getInstance().runCommand(handler).getOutputOrThrow().trim();
+
+            return branch.isEmpty() || branch.equals("origin/HEAD") ? null : branch;
+        } catch (VcsException e) {
+            LOG.debug("No origin/HEAD in repository " + repository.getRoot().getPath() + ": " + e.getMessage());
+
+            return null;
+        }
+    }
+
     public static @NotNull Collection<Change> getDiffChanges(@NotNull GitRepository repository,
                                                              @NotNull VirtualFile file,
                                                              @NotNull GitRevisionNumber revisionNumber) throws VcsException {

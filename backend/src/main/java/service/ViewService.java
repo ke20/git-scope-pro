@@ -18,6 +18,7 @@ import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.ui.content.Content;
 import com.intellij.ui.content.ContentManager;
 import com.intellij.util.concurrency.SequentialTaskExecutor;
+import git4idea.repo.GitRepository;
 import implementation.compare.ChangesService;
 import implementation.fileStatus.DeletedPathsService;
 import implementation.lineStatusTracker.MyLineStatusTrackerImpl;
@@ -26,11 +27,13 @@ import model.MyModel;
 import model.MyModelBase;
 import model.TargetBranchMap;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import settings.GitScopeSettings;
 import state.State;
 import implementation.scope.MyScope;
 import system.Defs;
 import toolwindow.elements.VcsTree;
+import utils.GitUtil;
 
 import javax.swing.*;
 import java.awt.*;
@@ -455,6 +458,47 @@ public class ViewService implements Disposable {
             tabInitializationInProgress.set(false);
         }
         setActiveModel();
+
+        if (modelCollection.isEmpty()) {
+            addDefaultBranchTabAsync();
+        }
+    }
+
+    /**
+     * Gives a project without saved tabs one tab on the remote default branch since the common
+     * ancestor, such as {@code origin/main..HEAD}, so a new worktree shows its branch changes at once.
+     */
+    private void addDefaultBranchTabAsync() {
+        final DisposalToken token = this.disposalToken;
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            String defaultBranch = defaultBranchToCompare();
+            if (defaultBranch == null || token.disposed) {
+                return;
+            }
+
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (!project.isDisposed() && !token.disposed && getCollection().isEmpty()) {
+                    addRevisionTab(defaultBranch + "..HEAD");
+                }
+            }, ModalityState.nonModal(), __ -> token.disposed);
+        });
+    }
+
+    /** Remote default branch of the main repository, or null on that branch itself or on a detached HEAD. */
+    private @Nullable String defaultBranchToCompare() {
+        List<GitRepository> repositories = gitService.getRepositories();
+        if (repositories.isEmpty()) {
+            return null;
+        }
+
+        GitRepository repository = repositories.getFirst();
+        String currentBranch = repository.getCurrentBranchName();
+        String defaultBranch = GitUtil.resolveRemoteDefaultBranch(repository);
+        if (currentBranch == null || defaultBranch == null || defaultBranch.endsWith("/" + currentBranch)) {
+            return null;
+        }
+
+        return defaultBranch;
     }
 
     public void initTabsSequentially() {
