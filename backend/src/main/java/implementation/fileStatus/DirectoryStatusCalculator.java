@@ -2,6 +2,7 @@ package implementation.fileStatus;
 
 import com.intellij.openapi.vcs.FileStatus;
 import com.intellij.openapi.vcs.changes.Change;
+import com.intellij.openapi.vcs.changes.ChangeListManager;
 import com.intellij.openapi.vfs.VfsUtilCore;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.vfs.VirtualFileVisitor;
@@ -17,14 +18,20 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Derives the status of a directory from the changes of the files below it.
  * ADDED when every file below it is new in the scope, MODIFIED when it contains any change.
+ * Files that git does not track (unversioned or ignored, such as {@code .DS_Store}) do not count.
  */
 final class DirectoryStatusCalculator {
 
     private record Index(Map<String, Change> changes, Set<String> changedDirs, Set<String> dirsWithOldFiles) {
     }
 
+    private final ChangeListManager changeListManager;
     private volatile Index index;
     private final Map<String, FileStatus> addedCheckCache = new ConcurrentHashMap<>();
+
+    DirectoryStatusCalculator(@NotNull ChangeListManager changeListManager) {
+        this.changeListManager = changeListManager;
+    }
 
     @Nullable FileStatus getStatus(@NotNull VirtualFile dir, @NotNull Map<String, Change> changes, @NotNull String basePath) {
         Index current = indexFor(changes, basePath);
@@ -67,18 +74,22 @@ final class DirectoryStatusCalculator {
         return current;
     }
 
-    /** True when no file on disk below the directory is missing from the changes, so the directory did not exist before. */
-    private static boolean onlyNewFilesBelow(VirtualFile dir, Map<String, Change> changes) {
+    /** True when every tracked file below the directory is in the changes, so the directory did not exist before. */
+    private boolean onlyNewFilesBelow(VirtualFile dir, Map<String, Change> changes) {
         boolean[] foundOldFile = {false};
         VfsUtilCore.visitChildrenRecursively(dir, new VirtualFileVisitor<Void>() {
             @Override
             public @NotNull Result visitFileEx(@NotNull VirtualFile file) {
-                if (!file.isDirectory() && !changes.containsKey(file.getPath())) {
+                if (foundOldFile[0] || changeListManager.isIgnoredFile(file)) {
+                    return SKIP_CHILDREN;
+                }
+
+                if (!file.isDirectory() && !changes.containsKey(file.getPath()) && !changeListManager.isUnversioned(file)) {
                     foundOldFile[0] = true;
                     return SKIP_CHILDREN;
                 }
 
-                return foundOldFile[0] ? SKIP_CHILDREN : CONTINUE;
+                return CONTINUE;
             }
         });
 

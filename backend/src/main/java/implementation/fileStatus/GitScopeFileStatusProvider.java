@@ -95,7 +95,7 @@ public class GitScopeFileStatusProvider implements FileStatusProvider {
         }
 
         return directoryCalculators
-            .computeIfAbsent(basePath, path -> new DirectoryStatusCalculator())
+            .computeIfAbsent(basePath, path -> new DirectoryStatusCalculator(ChangeListManager.getInstance(project)))
             .getStatus(dir, changes, basePath);
     }
 
