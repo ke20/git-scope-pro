@@ -68,6 +68,10 @@
                 text="Show Git Scope Changes" description="Color the files and directories changed in the current Git Scope">
             <add-to-group group-id="ProjectView.ToolWindow.SecondaryActions" anchor="after" relative-to-action="ProjectView.ToolWindow.Sort.Actions"/>
         </action>
+        <action id="GitScope.ScopeSince" class="implementation.fileStatus.ScopeSinceAction"
+                text="Git Scope Since…" description="Show only the changes since one of the branch commits">
+            <add-to-group group-id="ProjectView.ToolWindow.SecondaryActions" anchor="after" relative-to-action="GitScope.ToggleProjectViewColors"/>
+        </action>
         <action id="listener.VcsContextMenuAction" class="listener.VcsContextMenuAction" text="Use Commit as Git Scope" icon="AllIcons.Actions.Diff">
             <add-to-group group-id="Vcs.Log.ContextMenu" anchor="after"
                           relative-to-action="Vcs.CopyRevisionNumberAction"/>

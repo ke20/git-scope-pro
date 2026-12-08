@@ -739,7 +739,7 @@ public class ViewService implements Disposable {
 
         // Ensure HEAD tab is initialized before proceeding
         ensureHeadTabInitializedAsync(model, () -> {
-            TargetBranchMap targetBranchMap = model.getTargetBranchMap();
+            TargetBranchMap targetBranchMap = project.getService(ScopeSinceService.class).effectiveTargetBranchMap(model);
             if (targetBranchMap == null) {
                 /* Repositories not registered yet, or the tab has no target branch: nothing can be
                    collected and no later event necessarily retries, so the scope stays as it was. */
