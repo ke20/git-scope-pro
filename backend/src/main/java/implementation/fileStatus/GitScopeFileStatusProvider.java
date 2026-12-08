@@ -13,6 +13,7 @@ import service.ViewService;
 import settings.GitScopeSettings;
 
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Provides custom file status colors based on the active Git Scope tab
@@ -27,6 +28,8 @@ import java.util.Map;
  * while historical Git Scope files get our custom colors.
  */
 public class GitScopeFileStatusProvider implements FileStatusProvider {
+
+    private final Map<String, DirectoryStatusCalculator> directoryCalculators = new ConcurrentHashMap<>();
 
     @Override
     public @Nullable FileStatus getFileStatus(@NotNull VirtualFile virtualFile) {
@@ -44,6 +47,10 @@ public class GitScopeFileStatusProvider implements FileStatusProvider {
         ViewService viewService = project.getService(ViewService.class);
         if (viewService == null || viewService.isDisposed()) {
             return null;
+        }
+
+        if (virtualFile.isDirectory()) {
+            return getDirectoryStatus(project, viewService, virtualFile);
         }
 
         String filePath = virtualFile.getPath();
@@ -77,6 +84,19 @@ public class GitScopeFileStatusProvider implements FileStatusProvider {
 
         // File not in scope changes - return null to let default provider handle it
         return null;
+    }
+
+    /** Uses the scope and the local changes, so a directory keeps its color while its files are being edited. */
+    private @Nullable FileStatus getDirectoryStatus(@NotNull Project project, @NotNull ViewService viewService, @NotNull VirtualFile dir) {
+        Map<String, Change> changes = viewService.getCurrentScopeChangesMap();
+        String basePath = project.getBasePath();
+        if (changes == null || changes.isEmpty() || basePath == null) {
+            return null;
+        }
+
+        return directoryCalculators
+            .computeIfAbsent(basePath, path -> new DirectoryStatusCalculator())
+            .getStatus(dir, changes, basePath);
     }
 
     /**
