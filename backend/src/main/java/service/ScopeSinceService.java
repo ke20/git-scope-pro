@@ -1,6 +1,13 @@
 package service;
 
 import com.intellij.openapi.components.Service;
+import com.intellij.openapi.diagnostic.Logger;
+import com.intellij.openapi.project.Project;
+import git4idea.commands.Git;
+import git4idea.commands.GitCommand;
+import git4idea.commands.GitLineHandler;
+import git4idea.repo.GitRepository;
+import git4idea.repo.GitRepositoryManager;
 import model.MyModel;
 import model.TargetBranchMap;
 import org.jetbrains.annotations.NotNull;
@@ -19,15 +26,25 @@ import java.util.WeakHashMap;
 @Service(Service.Level.PROJECT)
 public final class ScopeSinceService {
 
+    private static final Logger LOG = Logger.getInstance(ScopeSinceService.class);
+
     /**
-     * @param scopeName name of the tab scope the choice was made for; a new target on the tab drops the choice
-     * @param repoKey   repository the commit belongs to, see {@link TargetBranchMap#repoKey}
-     * @param baseHash  first parent of the chosen commit, the new comparison base
+     * @param scopeName    name of the tab scope the choice was made for
+     * @param repoKey      repository the commit belongs to, see {@link TargetBranchMap#repoKey}
+     * @param commitHash   chosen commit
+     * @param baseHash     first parent of the chosen commit, the new comparison base
+     * @param shortHash    chosen commit, abbreviated for display
+     * @param verifiedHead last HEAD known to contain the chosen commit, so the check runs only when HEAD moves
      */
-    public record Since(String scopeName, String repoKey, String baseHash, String shortHash) {
+    public record Since(String scopeName, String repoKey, String commitHash, String baseHash, String shortHash, @Nullable String verifiedHead) {
     }
 
+    private final Project project;
     private final Map<MyModel, Since> sinceByModel = Collections.synchronizedMap(new WeakHashMap<>());
+
+    public ScopeSinceService(@NotNull Project project) {
+        this.project = project;
+    }
 
     public @Nullable Since get(@NotNull MyModel model) {
         Since since = sinceByModel.get(model);
@@ -45,6 +62,35 @@ public final class ScopeSinceService {
         sinceByModel.put(model, since);
     }
 
+    /**
+     * Drops the choice when its commit is no longer in the history of HEAD, after a rebase or a checkout.
+     * Runs git only when HEAD moved since the last check. Must run on a background thread.
+     *
+     * @return true when the choice was dropped
+     */
+    public boolean dropIfNotInHistory(@NotNull MyModel model) {
+        Since since = get(model);
+        if (since == null) {
+            return false;
+        }
+
+        GitRepository repository = repository(since.repoKey());
+        String head = repository == null ? null : repository.getCurrentRevision();
+        if (head != null && head.equals(since.verifiedHead())) {
+            return false;
+        }
+
+        if (head != null && isAncestor(repository, since.commitHash(), head)) {
+            sinceByModel.replace(model, since, new Since(since.scopeName(), since.repoKey(), since.commitHash(), since.baseHash(), since.shortHash(), head));
+
+            return false;
+        }
+
+        sinceByModel.remove(model, since);
+
+        return true;
+    }
+
     /** Target map used to collect the changes of the tab: the saved one, with the chosen base for its repository. */
     public @Nullable TargetBranchMap effectiveTargetBranchMap(@NotNull MyModel model) {
         TargetBranchMap saved = model.getTargetBranchMap();
@@ -57,5 +103,28 @@ public final class ScopeSinceService {
         value.put(since.repoKey(), since.baseHash());
 
         return new TargetBranchMap(value);
+    }
+
+    private @Nullable GitRepository repository(String repoKey) {
+        for (GitRepository repository : GitRepositoryManager.getInstance(project).getRepositories()) {
+            if (TargetBranchMap.repoKey(repository).equals(repoKey)) {
+                return repository;
+            }
+        }
+
+        return null;
+    }
+
+    private static boolean isAncestor(GitRepository repository, String commitHash, String head) {
+        GitLineHandler handler = new GitLineHandler(repository.getProject(), repository.getRoot(), GitCommand.MERGE_BASE);
+        handler.setSilent(true);
+        handler.addParameters("--is-ancestor", commitHash, head);
+        try {
+            return Git.getInstance().runCommand(handler).success();
+        } catch (RuntimeException e) {
+            LOG.warn("Could not check that " + commitHash + " is an ancestor of " + head, e);
+
+            return false;
+        }
     }
 }

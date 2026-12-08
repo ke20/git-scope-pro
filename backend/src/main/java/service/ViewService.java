@@ -43,6 +43,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -642,6 +643,8 @@ public class ViewService implements Disposable {
         Consumer<MyModel.field> listener = field -> {
             switch (field) {
                 case targetBranch -> {
+                    // A new target makes any "since" choice meaningless
+                    project.getService(ScopeSinceService.class).set(model, null);
                     // Don't update tab names during initialization - tabs are named correctly during creation
                     if (!tabInitializationInProgress.get()) {
                         getTargetBranchDisplayAsync(model, tabName -> {
@@ -708,6 +711,17 @@ public class ViewService implements Disposable {
             return;
         }
         getTargetBranchDisplayAsync(current, callback);
+    }
+
+    /** Names the tab after its target, plus its "since" choice, such as "origin/main..HEAD (since e949f32)". */
+    public void refreshTabName(MyModel model) {
+        if (model.isHeadTab() || toolWindowService == null) {
+            return;
+        }
+
+        ScopeSinceService.Since since = project.getService(ScopeSinceService.class).get(model);
+        getTargetBranchDisplayAsync(model, name ->
+            toolWindowService.changeTabNameForModel(model, since == null ? name : name + " (since " + since.shortHash() + ")"));
     }
 
     // Update the getTargetBranchDisplayAsync method to use custom names
@@ -784,7 +798,7 @@ public class ViewService implements Disposable {
 
         // Ensure HEAD tab is initialized before proceeding
         ensureHeadTabInitializedAsync(model, () -> {
-            TargetBranchMap targetBranchMap = project.getService(ScopeSinceService.class).effectiveTargetBranchMap(model);
+            TargetBranchMap targetBranchMap = model.getTargetBranchMap();
             if (targetBranchMap == null) {
                 /* Repositories not registered yet, or the tab has no target branch: nothing can be
                    collected and no later event necessarily retries, so the scope stays as it was. */
@@ -809,7 +823,15 @@ public class ViewService implements Disposable {
         // serialize collection behind a single-threaded executor
         final DisposalToken token = this.disposalToken;
         changesExecutor.execute(() -> {
-            changesService.collectChangesWithCallback(finalTargetBranchMap, result -> {
+            /* A "since" choice whose commit left the history (rebase, checkout) would compare with an
+               unrelated commit: drop it and go back to the saved target. */
+            ScopeSinceService sinceService = project.getService(ScopeSinceService.class);
+            if (sinceService.dropIfNotInHistory(model)) {
+                ApplicationManager.getApplication().invokeLater(() -> refreshTabName(model), ModalityState.any(), __ -> token.disposed);
+            }
+            TargetBranchMap effectiveTargetBranchMap = Objects.requireNonNullElse(sinceService.effectiveTargetBranchMap(model), finalTargetBranchMap);
+
+            changesService.collectChangesWithCallback(effectiveTargetBranchMap, result -> {
                 if (result == null) {
                     /* Superseded or cancelled by a newer collection, which owns the model now.
                        Complete the future anyway so chained UI work (e.g. the file-colors refresh

@@ -85,6 +85,7 @@ public final class ScopeSinceAction extends AnAction implements DumbAware {
 
         ScopeSinceService sinceService = project.getService(ScopeSinceService.class);
         ScopeSinceService.Since current = sinceService.get(model);
+        String currentCommit = current == null ? null : current.commitHash();
         BaseListPopupStep<Choice> step = new BaseListPopupStep<>("Show Changes Since", choices) {
             @Override
             public @NotNull String getTextFor(Choice choice) {
@@ -93,7 +94,7 @@ public final class ScopeSinceAction extends AnAction implements DumbAware {
 
             @Override
             public Icon getIconFor(Choice choice) {
-                return Objects.equals(choice.since(), current) ? AllIcons.Actions.Checked : AllIcons.Empty;
+                return Objects.equals(commitOf(choice), currentCommit) ? AllIcons.Actions.Checked : AllIcons.Empty;
             }
 
             @Override
@@ -101,9 +102,13 @@ public final class ScopeSinceAction extends AnAction implements DumbAware {
                 return doFinalStep(() -> apply(project, model, choice.since()));
             }
         };
-        step.setDefaultOptionIndex(Math.max(0, choices.stream().map(Choice::since).toList().indexOf(current)));
+        step.setDefaultOptionIndex(Math.max(0, choices.stream().map(ScopeSinceAction::commitOf).toList().indexOf(currentCommit)));
 
         JBPopupFactory.getInstance().createListPopup(step).showInBestPositionFor(e.getDataContext());
+    }
+
+    private static @Nullable String commitOf(Choice choice) {
+        return choice.since() == null ? null : choice.since().commitHash();
     }
 
     private static void apply(Project project, MyModel model, @Nullable ScopeSinceService.Since since) {
@@ -113,8 +118,9 @@ public final class ScopeSinceAction extends AnAction implements DumbAware {
         }
 
         project.getService(ScopeSinceService.class).set(model, since);
+        viewService.refreshTabName(model);
         viewService.incrementUpdate();
-        viewService.collectChanges(model, true).thenRun(viewService::refreshFileColors);
+        viewService.collectChanges(model, true);
     }
 
     /** "Whole branch" first, then the commits of the branch, newest first, as {@code git log} lists them. */
@@ -125,17 +131,17 @@ public final class ScopeSinceAction extends AnAction implements DumbAware {
         GitLineHandler handler = new GitLineHandler(repository.getProject(), repository.getRoot(), GitCommand.LOG);
         handler.setSilent(true);
         handler.addParameters("--first-parent", "-n", String.valueOf(MAX_COMMITS),
-            "--format=%P" + SEPARATOR + "%h" + SEPARATOR + "%s", branchRef + "..HEAD");
+            "--format=%H" + SEPARATOR + "%P" + SEPARATOR + "%h" + SEPARATOR + "%s", branchRef + "..HEAD");
         try {
             for (String line : Git.getInstance().runCommand(handler).getOutputOrThrow().split("\n")) {
-                String[] parts = line.split(SEPARATOR, 3);
-                if (parts.length < 3 || parts[0].isBlank()) {
+                String[] parts = line.split(SEPARATOR, 4);
+                if (parts.length < 4 || parts[1].isBlank()) {
                     continue;
                 }
 
-                String parentHash = parts[0].split(" ")[0];
-                String label = parts[1] + "  " + StringUtil.shortenTextWithEllipsis(parts[2], 70, 0);
-                choices.add(new Choice(label, new ScopeSinceService.Since(model.getName(), TargetBranchMap.repoKey(repository), parentHash, parts[1])));
+                String parentHash = parts[1].split(" ")[0];
+                String label = parts[2] + "  " + StringUtil.shortenTextWithEllipsis(parts[3], 70, 0);
+                choices.add(new Choice(label, new ScopeSinceService.Since(model.getName(), TargetBranchMap.repoKey(repository), parts[0], parentHash, parts[2], null)));
             }
         } catch (VcsException ex) {
             LOG.warn("Could not list the commits of " + branchRef + "..HEAD", ex);
