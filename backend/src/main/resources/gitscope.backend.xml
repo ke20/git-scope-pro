@@ -54,6 +54,7 @@
                 serviceInterface="service.ToolWindowServiceInterface"
                 serviceImplementation="service.ToolWindowService"/>
         <vcs.fileStatusProvider implementation="implementation.fileStatus.GitScopeFileStatusProvider"/>
+        <treeStructureProvider implementation="implementation.fileStatus.DeletedPathsTreeStructureProvider"/>
         <platform.rpc.backend.remoteApiProvider implementation="rpc.BackendGutterRpcProvider"/>
         <platform.rpc.backend.remoteApiProvider implementation="rpc.BackendUtilRpcProvider"/>
     </extensions>

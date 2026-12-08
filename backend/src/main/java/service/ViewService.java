@@ -19,6 +19,7 @@ import com.intellij.ui.content.Content;
 import com.intellij.ui.content.ContentManager;
 import com.intellij.util.concurrency.SequentialTaskExecutor;
 import implementation.compare.ChangesService;
+import implementation.fileStatus.DeletedPathsService;
 import implementation.lineStatusTracker.MyLineStatusTrackerImpl;
 import model.Debounce;
 import model.MyModel;
@@ -787,6 +788,10 @@ public class ViewService implements Disposable {
                             model.setChangesWithMap(result.mergedChanges(), mergedChangesMap);
                             model.setScopeChangesWithMap(result.scopeChanges(), scopeChangesMap);
                             model.setLocalChangesWithMap(result.localChanges(), localChangesMap);
+
+                            if (model.isActive()) {
+                                project.getService(DeletedPathsService.class).update(mergedChangesMap);
+                            }
 
                             /* GitScopeFileStatusProvider answers from the scope map, but the
                                platform caches its answers until fileStatusesChanged() -- which
