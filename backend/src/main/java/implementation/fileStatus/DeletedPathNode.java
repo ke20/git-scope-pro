@@ -9,6 +9,7 @@ import com.intellij.openapi.fileTypes.FileTypeManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.FileStatus;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.ui.JBColor;
 import com.intellij.ui.SimpleTextAttributes;
 import org.jetbrains.annotations.NotNull;
 
@@ -19,8 +20,12 @@ import java.util.List;
 /** Ghost node for a directory or file of the scope that is no longer on disk, shown red and struck through. */
 final class DeletedPathNode extends ProjectViewNode<String> {
 
-    /** No color here: the tree paints the node with the color of {@link #getFileStatus()}, which follows the theme. */
-    private static final SimpleTextAttributes DELETED_ATTRIBUTES = new SimpleTextAttributes(SimpleTextAttributes.STYLE_STRIKEOUT, null);
+    /**
+     * Red in both light and dark themes. The color must be set here: with no color, the tree replaces the
+     * attributes with the file status color and the strikethrough is lost.
+     */
+    private static final SimpleTextAttributes DELETED_ATTRIBUTES =
+        new SimpleTextAttributes(SimpleTextAttributes.STYLE_STRIKEOUT, new JBColor(0xC7222D, 0xF75464));
 
     private final boolean directory;
 
