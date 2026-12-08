@@ -21,6 +21,7 @@ import com.intellij.util.concurrency.SequentialTaskExecutor;
 import git4idea.repo.GitRepository;
 import implementation.compare.ChangesService;
 import implementation.fileStatus.DeletedPathsService;
+import implementation.fileStatus.DirectoryStatusCalculator;
 import implementation.lineStatusTracker.MyLineStatusTrackerImpl;
 import model.Debounce;
 import model.MyModel;
@@ -829,12 +830,14 @@ public class ViewService implements Disposable {
                         if (!project.isDisposed() && !token.disposed && currentGen == gen) {
                             LOG.debug("Applying changes for generation " + gen);
                             Map<String, Change> previousScopeMap = model.getScopeChangesMap();
+                            Map<String, Change> previousMergedMap = model.getChangesMap();
                             model.setChangesWithMap(result.mergedChanges(), mergedChangesMap);
                             model.setScopeChangesWithMap(result.scopeChanges(), scopeChangesMap);
                             model.setLocalChangesWithMap(result.localChanges(), localChangesMap);
 
                             if (model.isActive()) {
                                 project.getService(DeletedPathsService.class).update(mergedChangesMap);
+                                DirectoryStatusCalculator.refreshChangedDirectories(project, previousMergedMap, mergedChangesMap);
                             }
 
                             /* GitScopeFileStatusProvider answers from the scope map, but the

@@ -1,7 +1,6 @@
 package implementation.fileStatus;
 
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.vcs.FileStatus;
 import com.intellij.openapi.vcs.changes.Change;
 import com.intellij.openapi.vcs.changes.ChangeListManager;
@@ -13,7 +12,6 @@ import service.ViewService;
 import settings.GitScopeSettings;
 
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Provides custom file status colors based on the active Git Scope tab
@@ -29,7 +27,14 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class GitScopeFileStatusProvider implements FileStatusProvider {
 
-    private final Map<String, DirectoryStatusCalculator> directoryCalculators = new ConcurrentHashMap<>();
+    private final Project project;
+    private final DirectoryStatusCalculator directoryCalculator;
+
+    /** The platform creates one provider per project, since the extension point is project-level. */
+    public GitScopeFileStatusProvider(@NotNull Project project) {
+        this.project = project;
+        this.directoryCalculator = new DirectoryStatusCalculator(project);
+    }
 
     @Override
     public @Nullable FileStatus getFileStatus(@NotNull VirtualFile virtualFile) {
@@ -37,9 +42,7 @@ public class GitScopeFileStatusProvider implements FileStatusProvider {
             return null;
         }
 
-        // Get the project from the context
-        Project project = getProjectFromFile(virtualFile);
-        if (project == null || project.isDisposed()) {
+        if (project.isDisposed()) {
             return null;
         }
 
@@ -50,7 +53,7 @@ public class GitScopeFileStatusProvider implements FileStatusProvider {
         }
 
         if (virtualFile.isDirectory()) {
-            return getDirectoryStatus(project, viewService, virtualFile);
+            return getDirectoryStatus(viewService, virtualFile);
         }
 
         String filePath = virtualFile.getPath();
@@ -87,38 +90,13 @@ public class GitScopeFileStatusProvider implements FileStatusProvider {
     }
 
     /** Uses the scope and the local changes, so a directory keeps its color while its files are being edited. */
-    private @Nullable FileStatus getDirectoryStatus(@NotNull Project project, @NotNull ViewService viewService, @NotNull VirtualFile dir) {
+    private @Nullable FileStatus getDirectoryStatus(@NotNull ViewService viewService, @NotNull VirtualFile dir) {
         Map<String, Change> changes = viewService.getCurrentScopeChangesMap();
         String basePath = project.getBasePath();
         if (changes == null || changes.isEmpty() || basePath == null) {
             return null;
         }
 
-        return directoryCalculators
-            .computeIfAbsent(basePath, path -> new DirectoryStatusCalculator(ChangeListManager.getInstance(project)))
-            .getStatus(dir, changes, basePath);
+        return directoryCalculator.getStatus(dir, changes, basePath);
     }
-
-    /**
-     * Helper to get project from VirtualFile context.
-     * This is a workaround since FileStatusProvider doesn't pass project directly.
-     */
-    private @Nullable Project getProjectFromFile(@NotNull VirtualFile virtualFile) {
-        // FileStatusProvider is project-specific, so we can use ProjectManager
-        ProjectManager projectManager =
-            ProjectManager.getInstance();
-
-        for (com.intellij.openapi.project.Project project : projectManager.getOpenProjects()) {
-            if (project.isDisposed()) {
-                continue;
-            }
-            // Check if this file belongs to this project
-            String basePath = project.getBasePath();
-            if (basePath != null && virtualFile.getPath().startsWith(basePath)) {
-                return project;
-            }
-        }
-        return null;
-    }
-
 }
