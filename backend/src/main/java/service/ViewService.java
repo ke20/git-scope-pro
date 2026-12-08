@@ -472,7 +472,9 @@ public class ViewService implements Disposable {
      */
     private void addDefaultBranchTabAsync() {
         final DisposalToken token = this.disposalToken;
-        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+        /* Repositories register during VCS startup, possibly after this tab setup: waiting for the end of
+           that startup avoids finding no repository and never creating the tab. */
+        ProjectLevelVcsManager.getInstance(project).runAfterInitialization(() -> ApplicationManager.getApplication().executeOnPooledThread(() -> {
             String defaultBranch = defaultBranchToCompare();
             if (defaultBranch == null || token.disposed) {
                 return;
@@ -483,7 +485,7 @@ public class ViewService implements Disposable {
                     addRevisionTab(defaultBranch + "..HEAD");
                 }
             }, ModalityState.nonModal(), __ -> token.disposed);
-        });
+        }));
     }
 
     /** Remote default branch of the main repository, or null on that branch itself or on a detached HEAD. */
