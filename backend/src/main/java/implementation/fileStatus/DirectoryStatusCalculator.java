@@ -1,15 +1,19 @@
 package implementation.fileStatus;
 
+import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vcs.FileStatus;
 import com.intellij.openapi.vcs.FileStatusManager;
+import com.intellij.openapi.vcs.VcsException;
 import com.intellij.openapi.vcs.changes.Change;
-import com.intellij.openapi.vcs.changes.ChangeListManager;
 import com.intellij.openapi.vcs.changes.ContentRevision;
 import com.intellij.openapi.vfs.LocalFileSystem;
-import com.intellij.openapi.vfs.VfsUtilCore;
 import com.intellij.openapi.vfs.VirtualFile;
-import com.intellij.openapi.vfs.VirtualFileVisitor;
+import git4idea.commands.Git;
+import git4idea.commands.GitCommand;
+import git4idea.commands.GitLineHandler;
+import git4idea.repo.GitRepository;
+import git4idea.repo.GitRepositoryManager;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -20,14 +24,15 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Derives the status of a directory from the changes of the files below it.
- * ADDED when every file below it is new in the scope, MODIFIED when it contains any change.
+ * ADDED when every file git tracks below it is new in the scope, MODIFIED when it contains any change.
  * Files that git does not track (unversioned or ignored, such as {@code .DS_Store}) do not count.
  */
 public final class DirectoryStatusCalculator {
+
+    private static final Logger LOG = Logger.getInstance(DirectoryStatusCalculator.class);
 
     /** A tracked file of the scope: its path, its old path when it moved, and whether it is new. */
     record PathChange(@NotNull String path, @Nullable String movedFrom, boolean newFile) {
@@ -36,46 +41,91 @@ public final class DirectoryStatusCalculator {
     /** Directories with a change below them, and among them those that held files before the scope. */
     record DirectoryIndex(Set<String> changedDirs, Set<String> dirsWithOldFiles) {
         static final DirectoryIndex EMPTY = new DirectoryIndex(Set.of(), Set.of());
+
+        /** Directories where every change is a new file: candidates for ADDED. */
+        Set<String> onlyNewDirs() {
+            Set<String> dirs = new HashSet<>(changedDirs);
+            dirs.removeAll(dirsWithOldFiles);
+
+            return dirs;
+        }
     }
 
-    /** Index built for one changes map, with the ADDED checks already done for it. */
-    private record Index(Map<String, Change> changes, DirectoryIndex dirs, Map<String, FileStatus> addedChecks) {
+    private record Index(Map<String, Change> changes, DirectoryIndex dirs) {
     }
 
-    private final Project project;
     private volatile Index index;
 
-    DirectoryStatusCalculator(@NotNull Project project) {
-        this.project = project;
-    }
-
-    @Nullable FileStatus getStatus(@NotNull VirtualFile dir, @NotNull Map<String, Change> changes, @NotNull String basePath) {
-        Index current = indexFor(changes, basePath);
+    @Nullable FileStatus getStatus(@NotNull VirtualFile dir, @NotNull Map<String, Change> changes, @NotNull Set<String> addedDirs, @NotNull String basePath) {
+        DirectoryIndex dirs = indexFor(changes, basePath);
         String path = dir.getPath();
-        if (!current.dirs().changedDirs().contains(path)) {
+        if (!dirs.changedDirs().contains(path)) {
             return null;
         }
 
-        if (current.dirs().dirsWithOldFiles().contains(path)) {
-            return FileStatus.MODIFIED;
-        }
-
-        return current.addedChecks().computeIfAbsent(path, p -> onlyNewFilesBelow(dir, current.changes()) ? FileStatus.ADDED : FileStatus.MODIFIED);
+        return addedDirs.contains(path) ? FileStatus.ADDED : FileStatus.MODIFIED;
     }
 
     /**
-     * Asks the platform to recompute only the directories whose status may differ between two changes maps.
+     * Directories that did not exist before the scope: every file git tracks below them is new in the changes.
+     * Runs one {@code git ls-files} per repository on the candidate directories. Must run on a background thread.
+     */
+    public static @NotNull Set<String> addedDirectories(@NotNull Project project, @Nullable Map<String, Change> changes) {
+        String basePath = project.getBasePath();
+        if (basePath == null || changes == null || changes.isEmpty()) {
+            return Set.of();
+        }
+
+        Set<String> candidates = buildIndex(toPathChanges(changes), basePath).onlyNewDirs();
+        if (candidates.isEmpty()) {
+            return Set.of();
+        }
+
+        List<String> trackedFiles = new ArrayList<>();
+        for (GitRepository repository : GitRepositoryManager.getInstance(project).getRepositories()) {
+            trackedFiles.addAll(trackedFilesBelow(repository, topMost(candidates)));
+        }
+
+        return addedDirectories(candidates, trackedFiles, changes.keySet());
+    }
+
+    /** Candidates minus the directories that hold a tracked file which is not in the changes, i.e. an old file. */
+    static Set<String> addedDirectories(Set<String> candidates, Collection<String> trackedFiles, Set<String> changedPaths) {
+        Set<String> added = new HashSet<>(candidates);
+        Set<String> dirsWithOldFile = new HashSet<>();
+        for (String file : trackedFiles) {
+            if (changedPaths.contains(file)) {
+                continue;
+            }
+
+            /* Every parent holds this old file, even above a parent that is not a candidate.
+               Example: tests/Catalog/BookTest.php makes tests MODIFIED, although tests/Catalog is no candidate. */
+            String dir = parentOf(file);
+            while (dir != null && dirsWithOldFile.add(dir)) {
+                added.remove(dir);
+                dir = parentOf(dir);
+            }
+        }
+
+        return added;
+    }
+
+    /**
+     * Asks the platform to recompute only the directories whose status may differ between two snapshots.
      * Local edits change the map without a full file status refresh, so without this a directory keeps its old color.
      */
-    public static void refreshChangedDirectories(@NotNull Project project, @Nullable Map<String, Change> previous, @Nullable Map<String, Change> current) {
+    public static void refreshChangedDirectories(@NotNull Project project,
+                                                 @Nullable Map<String, Change> previous, @NotNull Set<String> previousAdded,
+                                                 @Nullable Map<String, Change> current, @NotNull Set<String> currentAdded) {
         String basePath = project.getBasePath();
-        if (basePath == null || previous == current) {
+        if (basePath == null || (previous == current && previousAdded.equals(currentAdded))) {
             return;
         }
 
         DirectoryIndex before = previous == null ? DirectoryIndex.EMPTY : buildIndex(toPathChanges(previous), basePath);
         DirectoryIndex after = current == null ? DirectoryIndex.EMPTY : buildIndex(toPathChanges(current), basePath);
         Set<String> dirs = changedDirectories(before, after);
+        addSymmetricDifference(previousAdded, currentAdded, dirs);
         if (dirs.isEmpty()) {
             return;
         }
@@ -117,16 +167,61 @@ public final class DirectoryStatusCalculator {
         return new DirectoryIndex(changedDirs, dirsWithOldFiles);
     }
 
-    private Index indexFor(Map<String, Change> changes, String basePath) {
-        Index current = index;
-        if (current != null && current.changes() == changes) {
-            return current;
+    /** Candidates whose parent is not a candidate: listing their files covers all the others. */
+    static Set<String> topMost(Set<String> candidates) {
+        Set<String> top = new HashSet<>();
+        for (String dir : candidates) {
+            if (!candidates.contains(parentOf(dir))) {
+                top.add(dir);
+            }
         }
 
-        current = new Index(changes, buildIndex(toPathChanges(changes), basePath), new ConcurrentHashMap<>());
+        return top;
+    }
+
+    private DirectoryIndex indexFor(Map<String, Change> changes, String basePath) {
+        Index current = index;
+        if (current != null && current.changes() == changes) {
+            return current.dirs();
+        }
+
+        current = new Index(changes, buildIndex(toPathChanges(changes), basePath));
         index = current;
 
-        return current;
+        return current.dirs();
+    }
+
+    /** Absolute paths of the files git tracks below the given directories of this repository. */
+    private static List<String> trackedFilesBelow(GitRepository repository, Set<String> dirs) {
+        String root = repository.getRoot().getPath();
+        List<String> relativeDirs = new ArrayList<>();
+        for (String dir : dirs) {
+            if (dir.startsWith(root + "/")) {
+                relativeDirs.add(dir.substring(root.length() + 1));
+            }
+        }
+        if (relativeDirs.isEmpty()) {
+            return List.of();
+        }
+
+        GitLineHandler handler = new GitLineHandler(repository.getProject(), repository.getRoot(), GitCommand.LS_FILES);
+        handler.setSilent(true);
+        handler.endOptions();
+        handler.addParameters(relativeDirs);
+        try {
+            List<String> files = new ArrayList<>();
+            for (String line : Git.getInstance().runCommand(handler).getOutputOrThrow().split("\n")) {
+                if (!line.isBlank()) {
+                    files.add(root + "/" + line);
+                }
+            }
+
+            return files;
+        } catch (VcsException e) {
+            LOG.warn("Could not list the tracked files of " + relativeDirs + " in " + root, e);
+
+            return List.of();
+        }
     }
 
     /** Untracked files enter the changes when the tool window shows them; they never count for directories. */
@@ -170,34 +265,6 @@ public final class DirectoryStatusCalculator {
                 result.add(path);
             }
         }
-    }
-
-    /** True when every tracked file below the directory is in the changes, so the directory did not exist before. */
-    private boolean onlyNewFilesBelow(VirtualFile dir, Map<String, Change> changes) {
-        ChangeListManager changeListManager = ChangeListManager.getInstance(project);
-        boolean[] foundOldFile = {false};
-        VfsUtilCore.visitChildrenRecursively(dir, new VirtualFileVisitor<Void>(VirtualFileVisitor.NO_FOLLOW_SYMLINKS) {
-            @Override
-            public @NotNull Result visitFileEx(@NotNull VirtualFile file) {
-                if (foundOldFile[0]) {
-                    return skipTo(dir);
-                }
-
-                if (changeListManager.isIgnoredFile(file)) {
-                    return SKIP_CHILDREN;
-                }
-
-                if (!file.isDirectory() && !changes.containsKey(file.getPath()) && !changeListManager.isUnversioned(file)) {
-                    foundOldFile[0] = true;
-
-                    return skipTo(dir);
-                }
-
-                return CONTINUE;
-            }
-        });
-
-        return !foundOldFile[0];
     }
 
     private static @Nullable String parentOf(String path) {

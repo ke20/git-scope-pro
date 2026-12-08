@@ -11,6 +11,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
@@ -23,6 +24,7 @@ public class MyModel extends MyModelBase {
     private Map<String, Change> changesMap; // Cached map of changes by file path
     private Map<String, Change> scopeChangesMap; // Cached map of scope changes by file path
     private Map<String, Change> localChangesMap; // Cached map of local changes by file path
+    private Set<String> addedDirectories = Set.of(); // Directories that hold only new tracked files, for changesMap
     private boolean isActive;
     private String customTabName; // Added field for custom tab name
 
@@ -159,6 +161,14 @@ public class MyModel extends MyModelBase {
 
     public Map<String, Change> getChangesMap() {
         return changesMap;
+    }
+
+    public Set<String> getAddedDirectories() {
+        return addedDirectories;
+    }
+
+    public void setAddedDirectories(Set<String> addedDirectories) {
+        this.addedDirectories = addedDirectories;
     }
 
     public Map<String, Change> getScopeChangesMap() {

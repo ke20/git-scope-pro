@@ -57,4 +57,34 @@ public class DirectoryStatusCalculatorTest {
             DirectoryStatusCalculator.buildIndex(changes, BASE)
         ));
     }
+
+    @Test
+    public void newDirectoryStaysAddedNextToAnIgnoredFile() {
+        Set<String> candidates = Set.of("/repo/src/Review");
+        List<String> trackedFiles = List.of("/repo/src/Review/Review.php");
+
+        assertEquals(candidates, DirectoryStatusCalculator.addedDirectories(candidates, trackedFiles, Set.of("/repo/src/Review/Review.php")));
+    }
+
+    @Test
+    public void trackedOldFileMakesTheDirectoryAndItsCandidateParentsModified() {
+        Set<String> candidates = Set.of("/repo/lib", "/repo/lib/New", "/repo/lib/Other");
+        List<String> trackedFiles = List.of("/repo/lib/New/A.php", "/repo/lib/New/Old.php", "/repo/lib/Other/B.php");
+        Set<String> changedPaths = Set.of("/repo/lib/New/A.php", "/repo/lib/Other/B.php");
+
+        assertEquals(Set.of("/repo/lib/Other"), DirectoryStatusCalculator.addedDirectories(candidates, trackedFiles, changedPaths));
+    }
+
+    @Test
+    public void onlyTopMostCandidatesAreListed() {
+        assertEquals(Set.of("/repo/src/Review"), DirectoryStatusCalculator.topMost(Set.of("/repo/src/Review", "/repo/src/Review/Sub")));
+    }
+
+    @Test
+    public void oldFileInANonCandidateSubdirectoryMakesTheCandidateModified() {
+        Set<String> candidates = Set.of("/repo/tests", "/repo/tests/Review");
+        List<String> trackedFiles = List.of("/repo/tests/Catalog/BookTest.php", "/repo/tests/Review/ReviewTest.php");
+
+        assertEquals(Set.of("/repo/tests/Review"), DirectoryStatusCalculator.addedDirectories(candidates, trackedFiles, Set.of("/repo/tests/Review/ReviewTest.php")));
+    }
 }

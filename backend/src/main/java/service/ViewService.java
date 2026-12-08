@@ -44,6 +44,7 @@ import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -845,6 +846,7 @@ public class ViewService implements Disposable {
 
                 // Build maps on background thread to avoid slow file system operations on EDT
                 Map<String, Change> mergedChangesMap = MyModel.buildChangesByPathMap(result.mergedChanges());
+                Set<String> addedDirectories = DirectoryStatusCalculator.addedDirectories(project, mergedChangesMap);
                 Map<String, Change> scopeChangesMap = MyModel.buildChangesByPathMap(result.scopeChanges());
                 Map<String, Change> localChangesMap = MyModel.buildChangesByPathMap(result.localChanges());
 
@@ -855,13 +857,15 @@ public class ViewService implements Disposable {
                             LOG.debug("Applying changes for generation " + gen);
                             Map<String, Change> previousScopeMap = model.getScopeChangesMap();
                             Map<String, Change> previousMergedMap = model.getChangesMap();
+                            Set<String> previousAddedDirectories = model.getAddedDirectories();
+                            model.setAddedDirectories(addedDirectories);
                             model.setChangesWithMap(result.mergedChanges(), mergedChangesMap);
                             model.setScopeChangesWithMap(result.scopeChanges(), scopeChangesMap);
                             model.setLocalChangesWithMap(result.localChanges(), localChangesMap);
 
                             if (model.isActive()) {
                                 project.getService(DeletedPathsService.class).update(mergedChangesMap);
-                                DirectoryStatusCalculator.refreshChangedDirectories(project, previousMergedMap, mergedChangesMap);
+                                DirectoryStatusCalculator.refreshChangedDirectories(project, previousMergedMap, previousAddedDirectories, mergedChangesMap, addedDirectories);
                             }
 
                             /* GitScopeFileStatusProvider answers from the scope map, but the
@@ -1017,6 +1021,17 @@ public class ViewService implements Disposable {
      *
      * @return Map of file path to Change, or null if not initialized
      */
+    /** Directories of the active tab that did not exist before its scope, see {@link DirectoryStatusCalculator#addedDirectories}. */
+    public Set<String> getCurrentAddedDirectories() {
+        if (toolWindowService == null) {
+            return Set.of();
+        }
+
+        MyModel current = getCurrent();
+
+        return current == null ? Set.of() : current.getAddedDirectories();
+    }
+
     public Map<String, Change> getCurrentScopeChangesMap() {
         return getChangesMapInternal(MyModel::getChangesMap);
     }

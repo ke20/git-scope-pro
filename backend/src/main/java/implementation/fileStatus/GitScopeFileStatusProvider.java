@@ -33,7 +33,7 @@ public class GitScopeFileStatusProvider implements FileStatusProvider {
     /** The platform creates one provider per project, since the extension point is project-level. */
     public GitScopeFileStatusProvider(@NotNull Project project) {
         this.project = project;
-        this.directoryCalculator = new DirectoryStatusCalculator(project);
+        this.directoryCalculator = new DirectoryStatusCalculator();
     }
 
     @Override
@@ -97,6 +97,6 @@ public class GitScopeFileStatusProvider implements FileStatusProvider {
             return null;
         }
 
-        return directoryCalculator.getStatus(dir, changes, basePath);
+        return directoryCalculator.getStatus(dir, changes, viewService.getCurrentAddedDirectories(), basePath);
     }
 }
