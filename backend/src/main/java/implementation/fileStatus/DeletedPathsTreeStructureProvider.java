@@ -8,6 +8,7 @@ import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import settings.GitScopeSettings;
 
 import java.util.ArrayList;
@@ -18,7 +19,7 @@ import java.util.List;
 public final class DeletedPathsTreeStructureProvider implements TreeStructureProvider, DumbAware {
 
     @Override
-    public @NotNull Collection<AbstractTreeNode<?>> modify(@NotNull AbstractTreeNode<?> parent, @NotNull Collection<AbstractTreeNode<?>> children, ViewSettings settings) {
+    public @NotNull Collection<AbstractTreeNode<?>> modify(@NotNull AbstractTreeNode<?> parent, @NotNull Collection<AbstractTreeNode<?>> children, @Nullable ViewSettings settings) {
         if (!(parent instanceof PsiDirectoryNode directoryNode) || !GitScopeSettings.getInstance().isScopeFileColors()) {
             return children;
         }
@@ -29,7 +30,7 @@ public final class DeletedPathsTreeStructureProvider implements TreeStructurePro
             return children;
         }
 
-        List<AbstractTreeNode<?>> ghosts = DeletedPathNode.childrenOf(project, directory.getPath(), settings);
+        List<AbstractTreeNode<?>> ghosts = DeletedPathNode.childrenOf(project, directory.getPath(), settings != null ? settings : ViewSettings.DEFAULT);
         if (ghosts.isEmpty()) {
             return children;
         }

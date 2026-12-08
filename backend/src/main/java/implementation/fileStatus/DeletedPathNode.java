@@ -19,8 +19,8 @@ import java.util.List;
 /** Ghost node for a directory or file of the scope that is no longer on disk, shown red and struck through. */
 final class DeletedPathNode extends ProjectViewNode<String> {
 
-    private static final SimpleTextAttributes DELETED_ATTRIBUTES =
-        new SimpleTextAttributes(SimpleTextAttributes.STYLE_STRIKEOUT, FileStatus.DELETED.getColor());
+    /** No color here: the tree paints the node with the color of {@link #getFileStatus()}, which follows the theme. */
+    private static final SimpleTextAttributes DELETED_ATTRIBUTES = new SimpleTextAttributes(SimpleTextAttributes.STYLE_STRIKEOUT, null);
 
     private final boolean directory;
 
